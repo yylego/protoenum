@@ -29,7 +29,8 @@
 - 🔗 **Go 原生枚举桥接**：通过 `Basic()` 方法转换到 Go 原生枚举类型
 - ⚡ **多方式查找**：按 proto、代码、名称和 Basic 值 O(1) 查找
 - 🔄 **类型安全操作**：三泛型保持 protobuf、Go 原生枚举和元数据的类型检查
-- 🛡️ **严格设计**：遇 nil/重复即刻 panic；默认值显式设置、仅一次、可选
+- 🛡️ **严格设计**：重复登记的值启动时就报错，链上 `CheckComplete` 后漏登记的也报；报错点名是哪个枚举、哪个值
+- 🎚️ **默认值可选**：查不到就没有结果；要兜底就显式调用一次 `WithDefault`
 
 ## 安装
 
@@ -46,7 +47,7 @@ go get github.com/yylego/protoenum
 - `protoenumstatus.proto` - 基础状态枚举
 - `protoenumresult.proto` - 测试结果枚举
 
-### 基础集合使用
+### 双向转换
 
 ```go
 package main
@@ -54,6 +55,7 @@ package main
 import (
 	"github.com/yylego/protoenum"
 	"github.com/yylego/protoenum/protos/protoenumstatus"
+	"github.com/yylego/rese"
 	"github.com/yylego/zaplog"
 	"go.uber.org/zap"
 )
@@ -67,36 +69,27 @@ const (
 	StatusTypeFailure StatusType = "failure"
 )
 
-// 构建状态枚举集合
+// 构建状态枚举集合；CheckComplete 保证 proto 声明的值一个不漏
 var enums = protoenum.NewEnums(
 	protoenum.NewEnum(protoenumstatus.StatusEnum_UNKNOWN, StatusTypeUnknown),
 	protoenum.NewEnum(protoenumstatus.StatusEnum_SUCCESS, StatusTypeSuccess),
 	protoenum.NewEnum(protoenumstatus.StatusEnum_FAILURE, StatusTypeFailure),
-).WithDefault()
+).CheckComplete()
 
 func main() {
-	if item, ok := enums.GetByCodeFallbackDefault(int32(protoenumstatus.StatusEnum_SUCCESS)); ok {
-		zaplog.LOG.Debug("basic", zap.String("msg", string(item.Basic())))
-	}
+	// protobuf 枚举转 Go 原生枚举，如保存请求时
+	basic := rese.P1(enums.ResolveByProto(protoenumstatus.StatusEnum_SUCCESS)).Basic()
+	zaplog.LOG.Debug("basic", zap.String("msg", string(basic)))
 
-	if enum, ok := enums.GetByNameFallbackDefault("SUCCESS"); ok {
-		base := protoenumstatus.StatusEnum(enum.Code())
-		zaplog.LOG.Debug("base", zap.String("msg", base.String()))
-
-		if base == protoenumstatus.StatusEnum_SUCCESS {
-			zaplog.LOG.Debug("done")
-		}
-	}
-
-	if defaultEnum, ok := enums.Default(); ok {
-		zaplog.LOG.Debug("default", zap.String("msg", string(defaultEnum.Basic())))
-	}
+	// Go 原生枚举转 protobuf 枚举，如组装响应时
+	proto := rese.P1(enums.ResolveByBasic(StatusTypeFailure)).Proto()
+	zaplog.LOG.Debug("proto", zap.String("msg", proto.String()))
 }
 ```
 
 ⬆️ **源码:** [源码](internal/demos/demo1x/main.go)
 
-### 高级查找方法
+### 请求校验
 
 ```go
 package main
@@ -112,42 +105,35 @@ import (
 type ResultType string
 
 const (
-	ResultTypeUnknown ResultType = "unknown"
-	ResultTypePass    ResultType = "pass"
-	ResultTypeMiss    ResultType = "miss"
-	ResultTypeSkip    ResultType = "skip"
+	ResultTypePass ResultType = "pass"
+	ResultTypeMiss ResultType = "miss"
+	ResultTypeSkip ResultType = "skip"
 )
 
+// UNKNOWN（零值）表示没传，不登记；CheckNonZeroComplete 负责检查
 var enums = protoenum.NewEnums(
-	protoenum.NewEnumWithDesc(protoenumresult.ResultEnum_UNKNOWN, ResultTypeUnknown, "其它"),
 	protoenum.NewEnumWithDesc(protoenumresult.ResultEnum_PASS, ResultTypePass, "通过"),
 	protoenum.NewEnumWithDesc(protoenumresult.ResultEnum_MISS, ResultTypeMiss, "出错"),
 	protoenum.NewEnumWithDesc(protoenumresult.ResultEnum_SKIP, ResultTypeSkip, "跳过"),
-).WithDefault()
+).CheckNonZeroComplete()
 
 func main() {
-	if skip, ok := enums.GetByCodeFallbackDefault(int32(protoenumresult.ResultEnum_SKIP)); ok {
-		zaplog.LOG.Debug("basic", zap.String("msg", string(skip.Basic())))
+	// 校验请求里的值：没传的、没声明的都查不到
+	if _, ok := enums.GetByProto(protoenumresult.ResultEnum_UNKNOWN); !ok {
+		zaplog.LOG.Debug("please choose a result")
+	}
+
+	if pass, ok := enums.GetByProto(protoenumresult.ResultEnum_PASS); ok {
+		zaplog.LOG.Debug("basic", zap.String("msg", string(pass.Basic())))
+	}
+
+	if skip, ok := enums.GetByName("SKIP"); ok {
 		zaplog.LOG.Debug("desc", zap.String("msg", skip.Meta().Desc()))
 	}
 
-	if pass, ok := enums.GetByBasicFallbackDefault(ResultTypePass); ok {
-		base := protoenumresult.ResultEnum(pass.Code())
-		zaplog.LOG.Debug("base", zap.String("msg", base.String()))
-
-		if base == protoenumresult.ResultEnum_PASS {
-			zaplog.LOG.Debug("pass")
-		}
-	}
-
-	if miss, ok := enums.GetByNameFallbackDefault("MISS"); ok {
-		zaplog.LOG.Debug("basic", zap.String("msg", string(miss.Basic())))
-		zaplog.LOG.Debug("desc", zap.String("msg", miss.Meta().Desc()))
-	}
-
-	basics := enums.ListBasics()
-	for _, basic := range basics {
-		zaplog.LOG.Debug("list", zap.String("basic", string(basic)))
+	// 列出每个可选项，如给下拉框用
+	for _, item := range enums.ListEnums() {
+		zaplog.LOG.Debug("option", zap.Int32("code", item.Code()), zap.String("desc", item.Meta().Desc()))
 	}
 }
 ```
@@ -184,33 +170,34 @@ type MetaI18n struct {
 func (c *MetaI18n) Chinese() string { return c.zh }
 func (c *MetaI18n) English() string { return c.en }
 
-// 构建带有自定义中英文元数据的枚举集合
+// NewMetaI18n 用两种描述创建元数据
+func NewMetaI18n(zh string, en string) *MetaI18n {
+	return &MetaI18n{
+		zh: zh,
+		en: en,
+	}
+}
+
+// 构建带自定义元数据的枚举集合；WithDefault 把首元素固定为兜底默认值
 var enums = protoenum.NewEnums(
-	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_UNKNOWN, StatusTypeUnknown, &MetaI18n{zh: "未知", en: "Unknown"}),
-	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_SUCCESS, StatusTypeSuccess, &MetaI18n{zh: "成功", en: "Success"}),
-	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_FAILURE, StatusTypeFailure, &MetaI18n{zh: "失败", en: "Failure"}),
-).WithDefault()
+	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_UNKNOWN, StatusTypeUnknown, NewMetaI18n("未知", "Unknown")),
+	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_SUCCESS, StatusTypeSuccess, NewMetaI18n("成功", "Success")),
+	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_FAILURE, StatusTypeFailure, NewMetaI18n("失败", "Failure")),
+).WithDefault().CheckComplete()
 
 func main() {
-	if success, ok := enums.GetByBasicFallbackDefault(StatusTypeSuccess); ok {
-		zaplog.LOG.Debug("basic", zap.String("msg", string(success.Basic())))
+	if success, ok := enums.GetByBasic(StatusTypeSuccess); ok {
 		zaplog.LOG.Debug("zh", zap.String("msg", success.Meta().Chinese()))
 		zaplog.LOG.Debug("en", zap.String("msg", success.Meta().English()))
-
-		if success.Basic() == StatusTypeSuccess {
-			zaplog.LOG.Debug("done")
-		}
 	}
 
-	if failure, ok := enums.GetByCodeFallbackDefault(int32(protoenumstatus.StatusEnum_FAILURE)); ok {
-		zaplog.LOG.Debug("basic", zap.String("msg", string(failure.Basic())))
-		zaplog.LOG.Debug("zh", zap.String("msg", failure.Meta().Chinese()))
-		zaplog.LOG.Debug("en", zap.String("msg", failure.Meta().English()))
+	// 表里没有的代码，显示成“未知”
+	if item, ok := enums.GetByCodeFallbackDefault(999); ok {
+		zaplog.LOG.Debug("fallback", zap.String("msg", item.Meta().English()))
 	}
 
-	validBasics := enums.ListNonDefaultBasics()
-	for _, basic := range validBasics {
-		zaplog.LOG.Debug("valid", zap.String("basic", string(basic)))
+	for _, item := range enums.ListNonDefaultEnums() {
+		zaplog.LOG.Debug("option", zap.String("msg", item.Meta().English()))
 	}
 }
 ```
@@ -247,6 +234,17 @@ func main() {
 | `enums.GetByName(name)`   | 按名称查找，检查是否存在           | `(*Enum[P, B, M], bool)` |
 | `enums.GetByBasic(basic)` | 按 Go 原生枚举查找，检查是否存在   | `(*Enum[P, B, M], bool)` |
 
+### 严格查找 (Resolve)
+
+查法跟 `Get` 一样，查不到时返回错误，点名是哪个枚举、哪个值。查不到就属于故障时用它：`rese.P1(enums.ResolveByBasic(v)).Proto()`。
+
+| 方法                          | 说明               | 返回值                    |
+| ----------------------------- | ------------------ | ------------------------- |
+| `enums.ResolveByProto(proto)` | 按 protobuf 枚举查 | `(*Enum[P, B, M], error)` |
+| `enums.ResolveByCode(code)`   | 按代码查           | `(*Enum[P, B, M], error)` |
+| `enums.ResolveByName(name)`   | 按名称查           | `(*Enum[P, B, M], error)` |
+| `enums.ResolveByBasic(basic)` | 按 Go 原生枚举查   | `(*Enum[P, B, M], error)` |
+
 ### 回落访问
 
 | 方法                                     | 说明                                                                         | 返回值                   |
@@ -280,9 +278,10 @@ func main() {
 
 构造时链一次 `CheckComplete`：proto 枚举声明的每个值都要有对应元素。proto 里加了新值、这里忘了登记，程序启动时就 panic，并点名缺了哪些值。
 
-| 方法                    | 说明                                   | 返回值            |
-| ----------------------- | -------------------------------------- | ----------------- |
-| `enums.CheckComplete()` | 链式：proto 声明的值有没登记的就 panic | `*Enums[P, B, M]` |
+| 方法                           | 说明                                             | 返回值            |
+| ------------------------------ | ------------------------------------------------ | ----------------- |
+| `enums.CheckComplete()`        | 链式：proto 声明的值有没登记的就 panic           | `*Enums[P, B, M]` |
+| `enums.CheckNonZeroComplete()` | 链式：同上，且零值必须不登记（零值表示漏传时用） | `*Enums[P, B, M]` |
 
 ## 使用示例
 
@@ -372,60 +371,6 @@ validBasics := statusEnums.ListNonDefaultBasics()
 // > ["success", "failure"]
 ```
 
-### 高级用法
-
-**通过 Basic() 桥接 Go 原生枚举：**
-
-```go
-type StatusType string
-const (
-    StatusTypeUnknown StatusType = "unknown"
-    StatusTypeSuccess StatusType = "success"
-)
-
-// 桥接 protobuf 枚举到 Go 原生枚举
-if enum, ok := enums.GetByCodeFallbackDefault(1); ok {
-    basicValue := enum.Basic()  // StatusType("success")
-
-    // 在业务逻辑中使用 Go 原生枚举
-    switch basicValue {
-    case StatusTypeSuccess:
-        fmt.Println("操作成功")
-    case StatusTypeUnknown:
-        fmt.Println("未知状态")
-    }
-}
-
-// 通过 Go 原生枚举值查找
-if found, ok := enums.GetByBasicFallbackDefault(StatusTypeSuccess); ok {
-    fmt.Printf("代码: %d, 名称: %s\n", found.Code(), found.Name())
-}
-```
-
-**类型转换模式：**
-
-```go
-// 从枚举包装器转换为原生 protobuf 枚举
-if statusEnum, ok := enums.GetByNameFallbackDefault("SUCCESS"); ok {
-    native := protoenumstatus.StatusEnum(statusEnum.Code())
-    fmt.Println(native) // 在 protobuf 操作中使用原生枚举
-}
-```
-
-**查找模式：**
-
-```go
-// GetByXxxFallbackDefault 对未知值返回 (默认值, true)，无默认值返回 (nil, false)
-if result, ok := enums.GetByCodeFallbackDefault(999); ok {  // 用默认值（UNKNOWN）
-    fmt.Printf("回退: %s\n", result.Name())
-}
-
-// GetByXxx 返回 (enum, bool)
-if found, ok := enums.GetByCode(1); ok {
-    fmt.Printf("找到: %s\n", found.Name())
-}
-```
-
 ### 默认值和链式配置
 
 **构造后显式设一次默认值：**
@@ -507,11 +452,11 @@ MIT 许可证 - 详见 [LICENSE](LICENSE)。
 2. **克隆**：克隆 Fork 的项目（`git clone https://github.com/yourname/repo-name.git`）
 3. **导航**：进入克隆的项目（`cd repo-name`）
 4. **分支**：创建功能分支（`git checkout -b feature/xxx`）
-5. **编码**：实现您的更改并编写全面的测试
+5. **编码**：实现您的更改，并给主要用法写测试
 6. **测试**：（Golang 项目）确保测试通过（`go test ./...`）并遵循 Go 代码风格约定
 7. **文档**：面向用户的更改需要更新文档
 8. **暂存**：暂存更改（`git add .`）
-9. **提交**：提交更改（`git commit -m "Add feature xxx"`）确保向后兼容的代码
+9. **提交**：提交更改（`git commit -m "Add feature xxx"`）
 10. **推送**：推送到分支（`git push origin feature/xxx`）
 11. **PR**：在 GitHub 上打开 Merge Request（在 GitHub 网页上）并提供详细描述
 

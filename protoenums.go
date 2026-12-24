@@ -3,11 +3,11 @@ package protoenum
 import (
 	"slices"
 
-	"github.com/yylego/must"
+	"github.com/yylego/erero"
 )
 
 // Enums manages a collection of Enum instances with indexed lookups
-// Keeps a map for proto, code, name, and basic, so each lookup is O(1)
+// Indexes proto, code, name, and basic in separate maps, giving O(1) lookups
 // Includes an opt-in default value returned when lookups miss
 //
 // Enums 管理 Enum 实例集合并提供索引查找
@@ -19,18 +19,18 @@ type Enums[P ProtoEnum, B comparable, M any] struct {
 	mapCode2Enum map[int32]*Enum[P, B, M]  // Map from numeric code to Enum // 从数字代码到 Enum 的映射
 	mapName2Enum map[string]*Enum[P, B, M] // Map from name string to Enum // 从名称字符串到 Enum 的映射
 	mapBasicEnum map[B]*Enum[P, B, M]      // Map from basic enum to Enum // 从 basic 枚举到 Enum 的映射
-	defaultValue *Enum[P, B, M]            // Fallback that GetByXxxFallbackDefault returns on a miss; not set before WithDefault // GetByXxxFallbackDefault 查不到时回落的兜底值；调用 WithDefault 之前为 nil
+	defaultValue *Enum[P, B, M]            // Fallback that GetByXxxFallbackDefault returns on a miss; not set before WithDefault // GetByXxxFallbackDefault 查不到时回落的兜底值；尚未调用 WithDefault 时为空
 }
 
 // NewEnums creates a new Enums collection from the given Enum instances
-// Builds a lookup map for each of proto, code, name, and basic
+// Builds separate lookup maps indexed on proto, code, name, and basic
 // No default is set here; the default is an explicit opt-in — chain WithDefault once to fix the first element
-// Panics on a nil element / a duplicate proto / code / name / basic value
+// Panics on an unset element and on a duplicate proto / basic value, naming the enum and what is wrong
 //
 // 从给定的 Enum 实例创建新的 Enums 集合
 // 构建索引映射以通过 proto、代码、名称和 basic 枚举值高效查找
 // 此处不设默认值；默认值是显式可选项——如需兜底，链式调用一次 WithDefault 把首元素固定为默认
-// 遇到 nil 成员或重复的 proto、代码、名称、basic 值时 panic
+// 遇到空成员或重复的 proto、basic 值时 panic，并点名是哪个枚举、错在哪里
 func NewEnums[P ProtoEnum, B comparable, M any](params ...*Enum[P, B, M]) *Enums[P, B, M] {
 	res := &Enums[P, B, M]{
 		enumElements: slices.Clone(params), // Clone the slice to preserve the defined sequence // 克隆切片以保持枚举元素的定义次序
@@ -39,17 +39,21 @@ func NewEnums[P ProtoEnum, B comparable, M any](params ...*Enum[P, B, M]) *Enums
 		mapName2Enum: make(map[string]*Enum[P, B, M], len(params)),
 		mapBasicEnum: make(map[B]*Enum[P, B, M], len(params)),
 	}
-	for _, enum := range params {
-		must.Full(enum) // reject a nil element // 拒绝 nil 成员
-
-		// Reject a duplicate proto / code / name / basic key // 拒绝重复的 proto / code / name / basic 键
-		must.Null(res.mapProtoEnum[enum.Proto()])
+	for idx, enum := range params {
+		if enum == nil {
+			panic(erero.Errorf("ENUM %s HAS A NIL ELEMENT AT INDEX %d", res.enumName(), idx))
+		}
+		// Code and name come from the proto value, so a unique proto value makes them unique, too
+		// 代码和名称都取自 proto 值，proto 值不重复，它们也就不重复
+		if _, exist := res.mapProtoEnum[enum.Proto()]; exist {
+			panic(erero.Errorf("ENUM %s HAS TWO ELEMENTS WITH THE PROTO VALUE %s", res.enumName(), enum.Name()))
+		}
+		if previous, exist := res.mapBasicEnum[enum.Basic()]; exist {
+			panic(erero.Errorf("ENUM %s HAS TWO ELEMENTS WITH THE BASIC VALUE %#v: %s, %s", res.enumName(), enum.Basic(), previous.Name(), enum.Name()))
+		}
 		res.mapProtoEnum[enum.Proto()] = enum
-		must.Null(res.mapCode2Enum[enum.Code()])
 		res.mapCode2Enum[enum.Code()] = enum
-		must.Null(res.mapName2Enum[enum.Name()])
 		res.mapName2Enum[enum.Name()] = enum
-		must.Null(res.mapBasicEnum[enum.Basic()])
 		res.mapBasicEnum[enum.Basic()] = enum
 	}
 	return res

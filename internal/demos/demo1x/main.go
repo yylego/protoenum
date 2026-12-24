@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/yylego/protoenum"
 	"github.com/yylego/protoenum/protos/protoenumstatus"
+	"github.com/yylego/rese"
 	"github.com/yylego/zaplog"
 	"go.uber.org/zap"
 )
@@ -17,29 +18,22 @@ const (
 	StatusTypeFailure StatusType = "failure"
 )
 
-// Build status enum collection
-// 构建状态枚举集合
+// Build status enum collection; CheckComplete makes sure no declared value is left out
+// 构建状态枚举集合；CheckComplete 保证 proto 声明的值一个不漏
 var enums = protoenum.NewEnums(
 	protoenum.NewEnum(protoenumstatus.StatusEnum_UNKNOWN, StatusTypeUnknown),
 	protoenum.NewEnum(protoenumstatus.StatusEnum_SUCCESS, StatusTypeSuccess),
 	protoenum.NewEnum(protoenumstatus.StatusEnum_FAILURE, StatusTypeFailure),
-).WithDefault()
+).CheckComplete()
 
 func main() {
-	if item, ok := enums.GetByCodeFallbackDefault(int32(protoenumstatus.StatusEnum_SUCCESS)); ok {
-		zaplog.LOG.Debug("basic", zap.String("msg", string(item.Basic())))
-	}
+	// Protobuf enum to Go native enum, e.g. when saving a request
+	// protobuf 枚举转 Go 原生枚举，如保存请求时
+	basic := rese.P1(enums.ResolveByProto(protoenumstatus.StatusEnum_SUCCESS)).Basic()
+	zaplog.LOG.Debug("basic", zap.String("msg", string(basic)))
 
-	if enum, ok := enums.GetByNameFallbackDefault("SUCCESS"); ok {
-		base := protoenumstatus.StatusEnum(enum.Code())
-		zaplog.LOG.Debug("base", zap.String("msg", base.String()))
-
-		if base == protoenumstatus.StatusEnum_SUCCESS {
-			zaplog.LOG.Debug("done")
-		}
-	}
-
-	if defaultEnum, ok := enums.Default(); ok {
-		zaplog.LOG.Debug("default", zap.String("msg", string(defaultEnum.Basic())))
-	}
+	// Go native enum to protobuf enum, e.g. when building a response
+	// Go 原生枚举转 protobuf 枚举，如组装响应时
+	proto := rese.P1(enums.ResolveByBasic(StatusTypeFailure)).Proto()
+	zaplog.LOG.Debug("proto", zap.String("msg", proto.String()))
 }

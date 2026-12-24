@@ -75,7 +75,9 @@ func NewEnumWithDesc[protoEnum ProtoEnum, basicEnum comparable](proto protoEnum,
 	return &Enum[protoEnum, basicEnum, *MetaDesc]{
 		proto: proto,
 		basic: basic,
-		meta:  &MetaDesc{description: description},
+		meta: &MetaDesc{
+			description: description,
+		},
 	}
 }
 

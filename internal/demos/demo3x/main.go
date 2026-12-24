@@ -27,33 +27,36 @@ type MetaI18n struct {
 func (c *MetaI18n) Chinese() string { return c.zh }
 func (c *MetaI18n) English() string { return c.en }
 
-// Build enum collection with custom English/Chinese metadata
-// 构建带有自定义中英文元数据的枚举集合
+// NewMetaI18n creates the metadata from both descriptions
+// NewMetaI18n 用两种描述创建元数据
+func NewMetaI18n(zh string, en string) *MetaI18n {
+	return &MetaI18n{
+		zh: zh,
+		en: en,
+	}
+}
+
+// Build enum collection with custom metadata; WithDefault fixes the first element as the fallback
+// 构建带自定义元数据的枚举集合；WithDefault 把首元素固定为兜底默认值
 var enums = protoenum.NewEnums(
-	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_UNKNOWN, StatusTypeUnknown, &MetaI18n{zh: "未知", en: "Unknown"}),
-	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_SUCCESS, StatusTypeSuccess, &MetaI18n{zh: "成功", en: "Success"}),
-	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_FAILURE, StatusTypeFailure, &MetaI18n{zh: "失败", en: "Failure"}),
-).WithDefault()
+	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_UNKNOWN, StatusTypeUnknown, NewMetaI18n("未知", "Unknown")),
+	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_SUCCESS, StatusTypeSuccess, NewMetaI18n("成功", "Success")),
+	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_FAILURE, StatusTypeFailure, NewMetaI18n("失败", "Failure")),
+).WithDefault().CheckComplete()
 
 func main() {
-	if success, ok := enums.GetByBasicFallbackDefault(StatusTypeSuccess); ok {
-		zaplog.LOG.Debug("basic", zap.String("msg", string(success.Basic())))
+	if success, ok := enums.GetByBasic(StatusTypeSuccess); ok {
 		zaplog.LOG.Debug("zh", zap.String("msg", success.Meta().Chinese()))
 		zaplog.LOG.Debug("en", zap.String("msg", success.Meta().English()))
-
-		if success.Basic() == StatusTypeSuccess {
-			zaplog.LOG.Debug("done")
-		}
 	}
 
-	if failure, ok := enums.GetByCodeFallbackDefault(int32(protoenumstatus.StatusEnum_FAILURE)); ok {
-		zaplog.LOG.Debug("basic", zap.String("msg", string(failure.Basic())))
-		zaplog.LOG.Debug("zh", zap.String("msg", failure.Meta().Chinese()))
-		zaplog.LOG.Debug("en", zap.String("msg", failure.Meta().English()))
+	// Show a code that is not in the table as "Unknown"
+	// 表里没有的代码，显示成“未知”
+	if item, ok := enums.GetByCodeFallbackDefault(999); ok {
+		zaplog.LOG.Debug("fallback", zap.String("msg", item.Meta().English()))
 	}
 
-	validBasics := enums.ListNonDefaultBasics()
-	for _, basic := range validBasics {
-		zaplog.LOG.Debug("valid", zap.String("basic", string(basic)))
+	for _, item := range enums.ListNonDefaultEnums() {
+		zaplog.LOG.Debug("option", zap.String("msg", item.Meta().English()))
 	}
 }

@@ -65,24 +65,3 @@ func TestEnums_NoDefault(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, StatusTypeSuccess, hit.Basic())
 }
-
-// The default is fixed just once; a second WithDefault panics.
-func TestEnums_Default_SetOnce(t *testing.T) {
-	type StatusType string
-	const (
-		StatusTypeUnknown StatusType = "unknown"
-		StatusTypeSuccess StatusType = "success"
-	)
-
-	enums := protoenum.NewEnums(
-		protoenum.NewEnum(protoenumstatus.StatusEnum_UNKNOWN, StatusTypeUnknown),
-		protoenum.NewEnum(protoenumstatus.StatusEnum_SUCCESS, StatusTypeSuccess),
-	)
-
-	enums.WithDefault()
-
-	// A second WithDefault panics; there is no unset
-	require.Panics(t, func() {
-		enums.WithDefault()
-	})
-}

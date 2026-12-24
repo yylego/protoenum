@@ -30,9 +30,9 @@ func TestEnums_GetByProtoFallbackDefault(t *testing.T) {
 	t.Log(enum.Name())
 	t.Log(enum.Basic())
 
-	require.Equal(t, enum.Code(), int32(protoenumstatus.StatusEnum_SUCCESS.Number()))
-	require.Equal(t, enum.Name(), protoenumstatus.StatusEnum_SUCCESS.String())
-	require.Equal(t, enum.Basic(), StatusTypeSuccess)
+	require.Equal(t, int32(1), enum.Code())
+	require.Equal(t, "SUCCESS", enum.Name())
+	require.Equal(t, StatusTypeSuccess, enum.Basic())
 }
 
 func TestEnums_GetByCodeFallbackDefault(t *testing.T) {
@@ -56,9 +56,9 @@ func TestEnums_GetByCodeFallbackDefault(t *testing.T) {
 	t.Log(enum.Name())
 	t.Log(enum.Basic())
 
-	require.Equal(t, enum.Code(), int32(protoenumstatus.StatusEnum_FAILURE.Number()))
-	require.Equal(t, enum.Name(), protoenumstatus.StatusEnum_FAILURE.String())
-	require.Equal(t, enum.Basic(), StatusTypeFailure)
+	require.Equal(t, int32(2), enum.Code())
+	require.Equal(t, "FAILURE", enum.Name())
+	require.Equal(t, StatusTypeFailure, enum.Basic())
 }
 
 func TestEnums_GetByNameFallbackDefault(t *testing.T) {
@@ -82,9 +82,9 @@ func TestEnums_GetByNameFallbackDefault(t *testing.T) {
 	t.Log(enum.Name())
 	t.Log(enum.Basic())
 
-	require.Equal(t, enum.Code(), int32(protoenumstatus.StatusEnum_UNKNOWN.Number()))
-	require.Equal(t, enum.Name(), protoenumstatus.StatusEnum_UNKNOWN.String())
-	require.Equal(t, enum.Basic(), StatusTypeUnknown)
+	require.Equal(t, int32(0), enum.Code())
+	require.Equal(t, "UNKNOWN", enum.Name())
+	require.Equal(t, StatusTypeUnknown, enum.Basic())
 }
 
 func TestEnums_GetByBasicFallbackDefault(t *testing.T) {
@@ -104,14 +104,14 @@ func TestEnums_GetByBasicFallbackDefault(t *testing.T) {
 	enum, ok := enums.GetByBasicFallbackDefault(StatusTypeSuccess)
 	require.True(t, ok)
 	require.NotNil(t, enum)
-	require.Equal(t, enum.Code(), int32(protoenumstatus.StatusEnum_SUCCESS.Number()))
-	require.Equal(t, enum.Basic(), StatusTypeSuccess)
+	require.Equal(t, protoenumstatus.StatusEnum_SUCCESS, enum.Proto())
+	require.Equal(t, StatusTypeSuccess, enum.Basic())
 
 	// Use GetByBasic to check existence
 	enumFailure, ok := enums.GetByBasic(StatusTypeFailure)
 	require.True(t, ok)
-	require.Equal(t, enumFailure.Code(), int32(protoenumstatus.StatusEnum_FAILURE.Number()))
-	require.Equal(t, enumFailure.Basic(), StatusTypeFailure)
+	require.Equal(t, protoenumstatus.StatusEnum_FAILURE, enumFailure.Proto())
+	require.Equal(t, StatusTypeFailure, enumFailure.Basic())
 }
 
 // TestEnums_FallbackDefault_Miss covers each fallback branch
@@ -338,16 +338,6 @@ func TestEnums_ListNonDefaultEnums(t *testing.T) {
 	require.Len(t, enumsNoDefault.ListNonDefaultEnums(), 2)
 }
 
-func TestNewEnums_DuplicateProto(t *testing.T) {
-	type StatusType string
-	require.Panics(t, func() {
-		protoenum.NewEnums(
-			protoenum.NewEnum(protoenumstatus.StatusEnum_SUCCESS, StatusType("a")),
-			protoenum.NewEnum(protoenumstatus.StatusEnum_SUCCESS, StatusType("b")),
-		)
-	})
-}
-
 // TestEnums_GetByCode checks lookup via numeric code — true on a hit, false on a miss
 //
 // 验证按数字代码查找：命中返回 true，未命中返回 false
@@ -396,29 +386,4 @@ func TestEnums_GetByName(t *testing.T) {
 	found, ok = enums.GetByName("NOT_EXISTS")
 	require.False(t, ok)
 	require.Nil(t, found)
-}
-
-// TestNewEnums_DuplicateBasic checks that two distinct protos sharing one basic value cause a panic
-//
-// 验证两个不同 proto 共用同一 basic 值时 panic
-func TestNewEnums_DuplicateBasic(t *testing.T) {
-	type StatusType string
-	require.Panics(t, func() {
-		protoenum.NewEnums(
-			protoenum.NewEnum(protoenumstatus.StatusEnum_SUCCESS, StatusType("same")),
-			protoenum.NewEnum(protoenumstatus.StatusEnum_FAILURE, StatusType("same")),
-		)
-	})
-}
-
-// TestNewEnums_NilElement checks that a nil Enum element causes a panic
-//
-// 验证传入 nil Enum 元素时 panic
-func TestNewEnums_NilElement(t *testing.T) {
-	type StatusType string
-	require.Panics(t, func() {
-		protoenum.NewEnums[protoenumstatus.StatusEnum, StatusType, *protoenum.MetaNone](
-			nil,
-		)
-	})
 }

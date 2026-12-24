@@ -29,7 +29,8 @@
 - 🔗 **Go Native Enum Bridge**: Conversion via the `Basic()` method to Go native enum types
 - ⚡ **Multi-Lookup Support**: O(1) lookups on proto, code, name, and basic value
 - 🔄 **Type-Safe Operations**: Three generics keep type checks across protobuf, Go native enums, and metadata
-- 🛡️ **Strict Design**: panics fast on a nil / duplicate; the default is an explicit set-once opt-in
+- 🛡️ **Strict Design**: A duplicate value fails at startup, and so does a missing one once `CheckComplete` is chained; the message names the enum and the value
+- 🎚️ **Opt-in Default**: A miss gives no result unless a default is set, just once, with `WithDefault`
 
 ## Installation
 
@@ -46,7 +47,7 @@ The project includes example proto files:
 - `protoenumstatus.proto` - Basic status enum
 - `protoenumresult.proto` - Test result enum
 
-### Basic Collection Usage
+### Conversion in Both Directions
 
 ```go
 package main
@@ -54,6 +55,7 @@ package main
 import (
 	"github.com/yylego/protoenum"
 	"github.com/yylego/protoenum/protos/protoenumstatus"
+	"github.com/yylego/rese"
 	"github.com/yylego/zaplog"
 	"go.uber.org/zap"
 )
@@ -67,36 +69,27 @@ const (
 	StatusTypeFailure StatusType = "failure"
 )
 
-// Build status enum collection
+// Build status enum collection; CheckComplete makes sure no declared value is left out
 var enums = protoenum.NewEnums(
 	protoenum.NewEnum(protoenumstatus.StatusEnum_UNKNOWN, StatusTypeUnknown),
 	protoenum.NewEnum(protoenumstatus.StatusEnum_SUCCESS, StatusTypeSuccess),
 	protoenum.NewEnum(protoenumstatus.StatusEnum_FAILURE, StatusTypeFailure),
-).WithDefault()
+).CheckComplete()
 
 func main() {
-	if item, ok := enums.GetByCodeFallbackDefault(int32(protoenumstatus.StatusEnum_SUCCESS)); ok {
-		zaplog.LOG.Debug("basic", zap.String("msg", string(item.Basic())))
-	}
+	// Protobuf enum to Go native enum, e.g. when saving a request
+	basic := rese.P1(enums.ResolveByProto(protoenumstatus.StatusEnum_SUCCESS)).Basic()
+	zaplog.LOG.Debug("basic", zap.String("msg", string(basic)))
 
-	if enum, ok := enums.GetByNameFallbackDefault("SUCCESS"); ok {
-		base := protoenumstatus.StatusEnum(enum.Code())
-		zaplog.LOG.Debug("base", zap.String("msg", base.String()))
-
-		if base == protoenumstatus.StatusEnum_SUCCESS {
-			zaplog.LOG.Debug("done")
-		}
-	}
-
-	if defaultEnum, ok := enums.Default(); ok {
-		zaplog.LOG.Debug("default", zap.String("msg", string(defaultEnum.Basic())))
-	}
+	// Go native enum to protobuf enum, e.g. when building a response
+	proto := rese.P1(enums.ResolveByBasic(StatusTypeFailure)).Proto()
+	zaplog.LOG.Debug("proto", zap.String("msg", proto.String()))
 }
 ```
 
 ⬆️ **Source:** [Source](internal/demos/demo1x/main.go)
 
-### Advanced Lookup Methods
+### Request Validation
 
 ```go
 package main
@@ -112,42 +105,35 @@ import (
 type ResultType string
 
 const (
-	ResultTypeUnknown ResultType = "unknown"
-	ResultTypePass    ResultType = "pass"
-	ResultTypeMiss    ResultType = "miss"
-	ResultTypeSkip    ResultType = "skip"
+	ResultTypePass ResultType = "pass"
+	ResultTypeMiss ResultType = "miss"
+	ResultTypeSkip ResultType = "skip"
 )
 
+// UNKNOWN (zero) means "not set" and stays unmapped; CheckNonZeroComplete makes sure of that
 var enums = protoenum.NewEnums(
-	protoenum.NewEnumWithDesc(protoenumresult.ResultEnum_UNKNOWN, ResultTypeUnknown, "其它"),
 	protoenum.NewEnumWithDesc(protoenumresult.ResultEnum_PASS, ResultTypePass, "通过"),
 	protoenum.NewEnumWithDesc(protoenumresult.ResultEnum_MISS, ResultTypeMiss, "出错"),
 	protoenum.NewEnumWithDesc(protoenumresult.ResultEnum_SKIP, ResultTypeSkip, "跳过"),
-).WithDefault()
+).CheckNonZeroComplete()
 
 func main() {
-	if skip, ok := enums.GetByCodeFallbackDefault(int32(protoenumresult.ResultEnum_SKIP)); ok {
-		zaplog.LOG.Debug("basic", zap.String("msg", string(skip.Basic())))
+	// Validate a request value: a value that is not set and a value that is not declared both miss
+	if _, ok := enums.GetByProto(protoenumresult.ResultEnum_UNKNOWN); !ok {
+		zaplog.LOG.Debug("please choose a result")
+	}
+
+	if pass, ok := enums.GetByProto(protoenumresult.ResultEnum_PASS); ok {
+		zaplog.LOG.Debug("basic", zap.String("msg", string(pass.Basic())))
+	}
+
+	if skip, ok := enums.GetByName("SKIP"); ok {
 		zaplog.LOG.Debug("desc", zap.String("msg", skip.Meta().Desc()))
 	}
 
-	if pass, ok := enums.GetByBasicFallbackDefault(ResultTypePass); ok {
-		base := protoenumresult.ResultEnum(pass.Code())
-		zaplog.LOG.Debug("base", zap.String("msg", base.String()))
-
-		if base == protoenumresult.ResultEnum_PASS {
-			zaplog.LOG.Debug("pass")
-		}
-	}
-
-	if miss, ok := enums.GetByNameFallbackDefault("MISS"); ok {
-		zaplog.LOG.Debug("basic", zap.String("msg", string(miss.Basic())))
-		zaplog.LOG.Debug("desc", zap.String("msg", miss.Meta().Desc()))
-	}
-
-	basics := enums.ListBasics()
-	for _, basic := range basics {
-		zaplog.LOG.Debug("list", zap.String("basic", string(basic)))
+	// List each option, e.g. to show in a select box
+	for _, item := range enums.ListEnums() {
+		zaplog.LOG.Debug("option", zap.Int32("code", item.Code()), zap.String("desc", item.Meta().Desc()))
 	}
 }
 ```
@@ -184,33 +170,34 @@ type MetaI18n struct {
 func (c *MetaI18n) Chinese() string { return c.zh }
 func (c *MetaI18n) English() string { return c.en }
 
-// Build enum collection with custom English/Chinese metadata
+// NewMetaI18n creates the metadata from both descriptions
+func NewMetaI18n(zh string, en string) *MetaI18n {
+	return &MetaI18n{
+		zh: zh,
+		en: en,
+	}
+}
+
+// Build enum collection with custom metadata; WithDefault fixes the first element as the fallback
 var enums = protoenum.NewEnums(
-	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_UNKNOWN, StatusTypeUnknown, &MetaI18n{zh: "未知", en: "Unknown"}),
-	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_SUCCESS, StatusTypeSuccess, &MetaI18n{zh: "成功", en: "Success"}),
-	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_FAILURE, StatusTypeFailure, &MetaI18n{zh: "失败", en: "Failure"}),
-).WithDefault()
+	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_UNKNOWN, StatusTypeUnknown, NewMetaI18n("未知", "Unknown")),
+	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_SUCCESS, StatusTypeSuccess, NewMetaI18n("成功", "Success")),
+	protoenum.NewEnumWithMeta(protoenumstatus.StatusEnum_FAILURE, StatusTypeFailure, NewMetaI18n("失败", "Failure")),
+).WithDefault().CheckComplete()
 
 func main() {
-	if success, ok := enums.GetByBasicFallbackDefault(StatusTypeSuccess); ok {
-		zaplog.LOG.Debug("basic", zap.String("msg", string(success.Basic())))
+	if success, ok := enums.GetByBasic(StatusTypeSuccess); ok {
 		zaplog.LOG.Debug("zh", zap.String("msg", success.Meta().Chinese()))
 		zaplog.LOG.Debug("en", zap.String("msg", success.Meta().English()))
-
-		if success.Basic() == StatusTypeSuccess {
-			zaplog.LOG.Debug("done")
-		}
 	}
 
-	if failure, ok := enums.GetByCodeFallbackDefault(int32(protoenumstatus.StatusEnum_FAILURE)); ok {
-		zaplog.LOG.Debug("basic", zap.String("msg", string(failure.Basic())))
-		zaplog.LOG.Debug("zh", zap.String("msg", failure.Meta().Chinese()))
-		zaplog.LOG.Debug("en", zap.String("msg", failure.Meta().English()))
+	// Show a code that is not in the table as "Unknown"
+	if item, ok := enums.GetByCodeFallbackDefault(999); ok {
+		zaplog.LOG.Debug("fallback", zap.String("msg", item.Meta().English()))
 	}
 
-	validBasics := enums.ListNonDefaultBasics()
-	for _, basic := range validBasics {
-		zaplog.LOG.Debug("valid", zap.String("basic", string(basic)))
+	for _, item := range enums.ListNonDefaultEnums() {
+		zaplog.LOG.Debug("option", zap.String("msg", item.Meta().English()))
 	}
 }
 ```
@@ -247,6 +234,17 @@ func main() {
 | `enums.GetByName(name)`   | Get via name, check existence           | `(*Enum[P, B, M], bool)` |
 | `enums.GetByBasic(basic)` | Get via Go native enum, check existence | `(*Enum[P, B, M], bool)` |
 
+### Strict Lookup (Resolve)
+
+Same lookups as `Get`, but a miss comes back as an `error` naming the enum and the value. Use them where a miss is a fault: `rese.P1(enums.ResolveByBasic(v)).Proto()`.
+
+| Method                        | Description        | Returns                   |
+| ----------------------------- | ------------------ | ------------------------- |
+| `enums.ResolveByProto(proto)` | Via protobuf enum  | `(*Enum[P, B, M], error)` |
+| `enums.ResolveByCode(code)`   | Via code           | `(*Enum[P, B, M], error)` |
+| `enums.ResolveByName(name)`   | Via name           | `(*Enum[P, B, M], error)` |
+| `enums.ResolveByBasic(basic)` | Via Go native enum | `(*Enum[P, B, M], error)` |
+
 ### Fallback Access
 
 | Method                                   | Description                                                                               | Returns                  |
@@ -273,16 +271,17 @@ The default is an explicit opt-in: `NewEnums` sets none. Chain `WithDefault` onc
 
 | Method                | Description                                              | Returns                  |
 | --------------------- | -------------------------------------------------------- | ------------------------ |
-| `enums.Default()`     | Get the default, returns (default, true) or (nil, false) | `(*Enum[P, B, M], bool)` |
+| `enums.Default()`     | Returns (default, true) when set; (nil, false) otherwise | `(*Enum[P, B, M], bool)` |
 | `enums.WithDefault()` | Chain: fix the first element as the default, just once   | `*Enums[P, B, M]`        |
 
 ### Completeness Check
 
 Chain `CheckComplete` once during construction: each value the proto enum declares must have an element. A value added to the proto and not mapped here panics at startup, naming the missing values.
 
-| Method                  | Description                                             | Returns           |
-| ----------------------- | ------------------------------------------------------- | ----------------- |
-| `enums.CheckComplete()` | Chain: panic when a declared proto value has no element | `*Enums[P, B, M]` |
+| Method                         | Description                                                          | Returns           |
+| ------------------------------ | -------------------------------------------------------------------- | ----------------- |
+| `enums.CheckComplete()`        | Chain: panic when a declared proto value has no element              | `*Enums[P, B, M]` |
+| `enums.CheckNonZeroComplete()` | Chain: same, and the zero value must be unmapped (zero is "not set") | `*Enums[P, B, M]` |
 
 ## Examples
 
@@ -372,60 +371,6 @@ validBasics := statusEnums.ListNonDefaultBasics()
 // > ["success", "failure"]
 ```
 
-### Advanced Usage
-
-**Go native enum bridge via Basic():**
-
-```go
-type StatusType string
-const (
-    StatusTypeUnknown StatusType = "unknown"
-    StatusTypeSuccess StatusType = "success"
-)
-
-// Bridge protobuf enum to Go native enum
-if enum, ok := enums.GetByCodeFallbackDefault(1); ok {
-    basicValue := enum.Basic()  // StatusType("success")
-
-    // Use in business logic with Go native enum
-    switch basicValue {
-    case StatusTypeSuccess:
-        fmt.Println("Operation succeeded")
-    case StatusTypeUnknown:
-        fmt.Println("Unknown status")
-    }
-}
-
-// Look up using Go native enum value
-if found, ok := enums.GetByBasicFallbackDefault(StatusTypeSuccess); ok {
-    fmt.Printf("Code: %d, Name: %s\n", found.Code(), found.Name())
-}
-```
-
-**Type conversion patterns:**
-
-```go
-// Convert from enum instance to native protobuf enum
-if statusEnum, ok := enums.GetByNameFallbackDefault("SUCCESS"); ok {
-    native := protoenumstatus.StatusEnum(statusEnum.Code())
-    fmt.Println(native) // use native enum in protobuf operations
-}
-```
-
-**Lookup patterns:**
-
-```go
-// GetByXxxFallbackDefault returns (default, true) on unknown values; (nil, false) if no default
-if result, ok := enums.GetByCodeFallbackDefault(999); ok {  // uses the default (UNKNOWN)
-    fmt.Printf("Fallback: %s\n", result.Name())
-}
-
-// GetByXxx returns (enum, bool)
-if found, ok := enums.GetByCode(1); ok {
-    fmt.Printf("Found: %s\n", found.Name())
-}
-```
-
 ### Default Values and Chain Configuration
 
 **Set the default up front, once:**
@@ -507,11 +452,11 @@ New code contributions, follow this process:
 2. **Clone**: Clone the forked project (`git clone https://github.com/yourname/repo-name.git`).
 3. **Navigate**: Navigate to the cloned project (`cd repo-name`)
 4. **Branch**: Create a feature branch (`git checkout -b feature/xxx`).
-5. **Code**: Implement the changes with comprehensive tests
+5. **Code**: Implement the changes, with tests on the main use cases
 6. **Testing**: (Golang project) Ensure tests pass (`go test ./...`) and follow Go code style conventions
 7. **Documentation**: Update documentation to support client-facing changes
 8. **Stage**: Stage changes (`git add .`)
-9. **Commit**: Commit changes (`git commit -m "Add feature xxx"`) ensuring backward compatible code
+9. **Commit**: Commit changes (`git commit -m "Add feature xxx"`)
 10. **Push**: Push to the branch (`git push origin feature/xxx`).
 11. **PR**: Open a merge request on GitHub (on the GitHub webpage) with detailed description.
 

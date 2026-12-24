@@ -8,7 +8,9 @@ type MetaNone struct{}
 // MetaDesc represents metadata with string description attached to enums
 //
 // MetaDesc 代表带字符串描述的枚举元数据
-type MetaDesc struct{ description string }
+type MetaDesc struct {
+	description string
+}
 
 // Desc returns the custom description of the enum
 // Provides human-readable description with documentation purposes
